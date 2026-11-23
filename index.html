@@ -208,6 +208,7 @@ h1,h2,h3 { font-family:var(--display); margin:0; font-weight:600; }
 .ledger-cell.paid { background:var(--accent); }
 .ledger-cell.promised { background:var(--warn); }
 .ledger-cell.notyet { background:transparent; box-shadow:inset 0 0 0 1.5px var(--border); }
+.ledger-cell.free { background:var(--muted); opacity:.55; }
 .ledger-cell:hover { transform:scale(1.18); }
 .ledger-cell.picked { outline:2px solid var(--text); outline-offset:2px; }
 .ledger-key { display:flex; flex-wrap:wrap; gap:6px 18px; }
@@ -451,11 +452,13 @@ function holdEnd(btn){
 
 // ======================= VERSION =======================
 // Raise this number together with SERVER_VERSION in Code.gs on every update.
-const APP_VERSION = "2.2";
-const APP_VERSION_DATE = "2026-11-10";
+const APP_VERSION = "2.4";
+const APP_VERSION_DATE = "2026-11-23";
 // the lowest Code.gs version this page works with (raise it only when the page needs something new from the server)
-const MIN_SERVER_VERSION = "1.8";
+const MIN_SERVER_VERSION = "1.9";
 const CHANGELOG = [
+  { v:"2.4", date:"2026-11-23", notes:"الديون مفصولة: بالرئيسية كروت «💰 ديون هذا الشهر» و«📅 ديون الأشهر الماضية» و«📊 مجموع الديون» (الضغط ينزل للجدول)، و«المحصّل هذا الشهر» يعرض ديون الشهر بدل «باقي»، ورسم التحصيل يعرض المحصّل والديون لكل شهر. شريط الديون نفسه بأعلى الصندوق المالي، و«غير المحصّل» صار «ديون الشهر». فلاتر جديدة بالدفعات: دين هذا الشهر، ديون قديمة، مجانيون. 🎁 اشتراك مجاني دائم (للمدير): لا يدخل بالمتوقع ولا الديون ولا التذكير ولا الإيقاف، وإذا رجع يدفع يبدأ حسابه من الشهر الحالي. يحتاج Code.gs 1.9." },
+  { v:"2.3", date:"2026-11-20", notes:"سكربت الراوتر (📋 نسخ السكربت): كل اتصال صار له مهلة 20 ثانية كي لا يعلق ويحجز اتصالات الراوتر (سبب توقف القراءات بعد ترقية RouterOS). انسخه والصقه بالتيرمنال من جديد." },
   { v:"2.2", date:"2026-11-10", notes:"إلغاء الإيقاف من أي مكان: زر «تفعيل» بالزبائن، و«▶ أعِد التفعيل» بجدول الدفعات وقائمة الموقوفين، وخيار «لم يدفع (إعادة تفعيل)» بنافذة الشهر الحالي، وبعد تسجيل دفعة لموقوف: كلها تلغي الإيقاف ثم تسأل «هل تريد تشغيل النت له؟» (لا شيء بدون موافقتك). صفحة الدفعات: «مكافأة الملتزمين» صارت أسفل الصفحة ومغلقة دائمًا وتُفتح بالضغط." },
   { v:"2.1", date:"2026-11-10", notes:"صفحة الدفعات: الموقوف لعدم الدفع يبقى بالجدول (باهت وبشارة «⛔ موقوف») مع تذكير واتساب ووعد وتسجيل دفعة. فلتر «إظهار» فيه الآن «⛔ موقوفون لعدم الدفع» و«🚪 متوقفون (تركوا الشبكة)». «الكل» = النشطون + الموقوفون لعدم الدفع. لا يتغيّر الخادم (1.8)." },
   { v:"2.0", date:"2026-11-10", notes:"تكامل حالة الإيقاف بين الصفحات: سبب التوقف يتبع الدين تلقائيًا (موقوف وعليه دين = «موقوف لعدم الدفع»، مسدّد = «متوقف») حتى بعد أي دفعة. خيار «⛔ موقوف بسبب عدم الدفع» في نافذة الشهر الحالي بصفحة الدفعات ثم سؤال قطع النت. تحت «لم يدفع» تظهر عبارة «موقوف لعدم الدفع» لآخر شهر، وللحساب المعطّل على الراوتر اقتراح «سجّله موقوف». زر «🧹 تصحيح أسباب التوقف» بصفحة الزبائن يصحّح القديم بعد معاينة. يحتاج Code.gs 1.8." },
@@ -589,6 +592,7 @@ function buildStatementMessage(c, rows, totalPaid, totalDue){
     if(r.status==='paid') return `${r.label}: مدفوع (${fmtMoney(r.amount)}) بتاريخ ${isoToDateStr(r.date)}`;
     if(r.status==='not_subscribed') return `${r.label}: ${r.stopped ? "موقوف" : "غير مشترك"}`;
     if(r.status==='not_due_yet') return `${r.label}: لم يحن موعده بعد`;
+    if(r.status==='free') return `${r.label}: مجاني`;
     return `${r.label}: غير مدفوع`;
   });
   return `كشف حساب — ${c.name}
@@ -692,6 +696,13 @@ function showToast(msg, ms=2200){
 
 
 // ======================= CUSTOMER STATUS + MIKROTIK SYNC =======================
+// 2.4: اشتراك مجاني دائم — c.free = [{f,t,r}] (t فارغ = مجاني حتى الآن)
+function isFreeMonth(c, key){
+  const s = c && Array.isArray(c.free) ? c.free : [];
+  for(const p of s){ if(p && key >= p.f && (!p.t || key <= p.t)) return true; }
+  return false;
+}
+function freeNow(c){ const s = c && Array.isArray(c.free) ? c.free : []; return s.find(p=>p && !p.t) || null; }
 function isStoppedMonth(c, key){
   const s = c && Array.isArray(c.stops) ? c.stops : [];
   for(const p of s){ if(p && key >= p.f && (!p.t || key <= p.t)) return true; }
@@ -736,6 +747,48 @@ async function fixStopReasonsUi(){
   if(!r2.ok){ alert(r2.error || "تعذر التطبيق"); return; }
   showToast(`تم تصحيح ${r2.changed} حساب ✓`, 3500);
   await loadAllData();
+}
+// 2.4: 🎁 اشتراك مجاني دائم (للمدير)
+function freeBtnHtml(c){
+  if(!(state.user && state.user.role==="admin") || !c) return "";
+  const f = freeNow(c);
+  return f ? `<button class="btn secondary" onclick='freeOff(${JSON.stringify(c.id)})'>💵 رجّعه يدفع (إلغاء المجاني)</button>`
+           : `<button class="btn secondary" onclick='openFreeModal(${JSON.stringify(c.id)})'>🎁 اشتراك مجاني</button>`;
+}
+function freeInfoHtml(c){ const f = freeNow(c); return f ? ` · <b>🎁 مجاني منذ ${monthLabelOf(f.f)}${f.r?" ("+escAttr(f.r)+")":""}</b>` : ""; }
+function openFreeModal(id){
+  const c = state.customers.find(x=>x.id===id); if(!c) return;
+  closeFreeModal();
+  const rows = getStatementRows(c).filter(r=>r.key<=currentMonthKey && (!c.joinMonth || r.key>=c.joinMonth)).slice(-12).reverse();
+  const unpaidOld = getStatementRows(c).filter(r=>r.status==='unpaid' && r.key<currentMonthKey).length;
+  const o = document.createElement("div"); o.className = "modal-overlay"; o.id = "free-overlay";
+  o.innerHTML = `<div class="modal-box stack-form">
+    <h3>🎁 اشتراك مجاني — ${escAttr(c.name)}</h3>
+    <div style="font-size:13px;color:var(--muted);line-height:1.8;margin-bottom:8px">ما بيدخل بالمتوقع ولا بالديون ولا بالتذكير، وما بينقطع عنه النت لعدم الدفع. الأشهر المدفوعة بتضل مدفوعة.</div>
+    <div class="form-row"><div><label>السبب (اختياري)</label><input id="fr-reason" list="fr-reasons" placeholder="مثلاً: صاحب برج" /><datalist id="fr-reasons"><option value="صاحب برج"><option value="قريب"><option value="موظف"><option value="تعويض"></datalist></div></div>
+    <div class="form-row"><div><label>مجاني من شهر</label><select id="fr-from">${rows.map(r=>`<option value="${r.key}" ${r.key===currentMonthKey?"selected":""}>${r.label}${r.status==='unpaid'?" (عليه)":""}</option>`).join("")}</select></div></div>
+    ${unpaidOld?`<div style="font-size:12.5px;color:var(--warn);margin-top:-4px">عليه ${unpaidOld} شهر قديم غير مدفوع. إذا اخترت شهر أقدم منها، بتنمسح من ديونه وبتصير مجانية.</div>`:""}
+    <div class="modal-actions">
+      <button class="btn" onclick='saveFree(${JSON.stringify(id)})'>حفظ</button>
+      <button class="btn secondary" onclick="closeFreeModal()">إغلاق</button>
+    </div></div>`;
+  document.body.appendChild(o);
+}
+function closeFreeModal(){ const el = document.getElementById("free-overlay"); if(el) el.remove(); }
+async function saveFree(id){
+  const reason = (document.getElementById("fr-reason")||{}).value || "", from = (document.getElementById("fr-from")||{}).value || currentMonthKey;
+  const r = await api("setFree", {id, on:true, from, reason:reason.trim()});
+  if(r.networkError){ alert("لا يوجد اتصال — أعد المحاولة."); return; }
+  if(!r.ok){ alert(r.error || "تعذر الحفظ (حدّث Code.gs إلى 1.9)"); return; }
+  closeFreeModal(); showToast("🎁 صار اشتراكه مجاني ✓"); await loadAllData();
+}
+async function freeOff(id){
+  const c = state.customers.find(x=>x.id===id); if(!c) return;
+  if(!confirm(`إلغاء الاشتراك المجاني لـ«${c.name}»؟\nبيبلّش يدفع من ${monthLabelOf(currentMonthKey)}، والأشهر المجانية ما بتنحسب عليه دين.`)) return;
+  const r = await api("setFree", {id, on:false});
+  if(r.networkError){ alert("لا يوجد اتصال — أعد المحاولة."); return; }
+  if(!r.ok){ alert(r.error || "تعذر الحفظ"); return; }
+  showToast("💵 رجع يدفع ✓"); await loadAllData();
 }
 async function setCustStatus(id, status){
   const r = await api("setCustomerStatus", {id, status});
@@ -917,7 +970,7 @@ function mtScriptText(key){
 :local reply ""
 :local reached false
 :do {
-  :local f [/tool fetch url=($url . "\?a=cmds&v=3&k=" . $key) output=user as-value]
+  :local f [/tool fetch duration=20s url=($url . "\?a=cmds&v=3&k=" . $key) output=user as-value]
   :set reply ($f->"data")
   :set reached true
 } on-error={ :log warning "NC_Sync: cannot reach the accounting app" }
@@ -1133,7 +1186,7 @@ function mtScriptText(key){
 :if ([:len [/system script find where name="VIP_DATA"]] > 0) do={ :set nf 1 }
 :set body ("{\"action\":\"mtSync\",\"payload\":{\"key\":\"" . $key . "\",\"v\":2,\"g\":1,\"b\":" . $bf . ",\"n\":" . $nf . ",\"r\":[" . $rj . "],\"s\":[" . $body . "]}}")
 # Google answers a POST with a redirect that RouterOS shows as an error (405). The data has already arrived, so that error is ignored.
-:do { /tool fetch url=$url http-method=post http-header-field="Content-Type: text/plain" http-data=$body output=none } on-error={}
+:do { /tool fetch duration=20s url=$url http-method=post http-header-field="Content-Type: text/plain" http-data=$body output=none } on-error={}
 :log info ("NC_Sync: done, commands=" . $n)
 }
 /system scheduler add name=NC_SyncSecrets interval=20m start-time=startup policy=read,write,policy,test,sensitive on-event="/system script run NC_SyncSecrets"
@@ -1872,6 +1925,7 @@ function getStatementRows(customer){
     let status;
     if(rec && rec.status==='paid') status = 'paid';
     else if(rec && rec.status==='not_subscribed') status = 'not_subscribed';
+    else if(isFreeMonth(customer, m.key)) status = 'free';
     else if(rec && rec.status==='unpaid') status = 'unpaid';
     else if(customer.joinMonth && m.key < customer.joinMonth) status = 'not_subscribed';
     else if(isStoppedMonth(customer, m.key)) status = 'not_subscribed';
@@ -1892,7 +1946,8 @@ function statsFor(c){
   const unpaidRows = rows.filter(r=>r.status==='unpaid');
   const lateNow = unpaidRows.some(r=>r.key===currentMonthKey);
   const debtAmount = unpaidRows.length * priceFor(c.speed);
-  return {...c, unpaidCount:unpaidRows.length, lateNow, unpaidMonths:unpaidRows, debtAmount, allRows:rows};
+  const debtNow = lateNow ? priceFor(c.speed) : 0, oldCount = unpaidRows.filter(r=>r.key<currentMonthKey).length;
+  return {...c, unpaidCount:unpaidRows.length, lateNow, unpaidMonths:unpaidRows, debtAmount, debtNow, oldCount, debtOld: oldCount*priceFor(c.speed), allRows:rows};
 }
 function customerStatsList(){
   return enabledCustomers().map(statsFor);
@@ -1900,7 +1955,7 @@ function customerStatsList(){
 
 function dashboardData(){
   const stats = customerStatsList();
-  const active = enabledCustomers().filter(c=> !c.joinMonth || c.joinMonth<=currentMonthKey);
+  const active = enabledCustomers().filter(c=> (!c.joinMonth || c.joinMonth<=currentMonthKey) && !isFreeMonth(c, currentMonthKey));
   const totalExpected = active.reduce((s,c)=>s+priceFor(c.speed),0);
   const collectedThisMonth = enabledCustomers().reduce((s,c)=>{
     const rec = state.payments[`${c.id}:${currentMonthKey}`];
@@ -1915,7 +1970,15 @@ function dashboardData(){
   const avgRevenue = active.length>0 ? Math.round(totalExpected/active.length) : 0;
   const withDebt = stats.filter(c=>c.unpaidCount>0);
   const avgOverdueMonths = withDebt.length>0 ? (withDebt.reduce((s,c)=>s+c.unpaidCount,0)/withDebt.length).toFixed(1) : "0";
-  return { totalExpected, collectedThisMonth, paidCount, lateNowList, debtorsList, collectionRate, totalOutstanding, newThisMonth, avgRevenue, activeCount: active.length, avgOverdueMonths, withDebtCount: withDebt.length };
+  // 2.4: الديون مفصولة — الشهر الحالي / الأشهر الماضية (الموقوفون لعدم الدفع داخلون: دينهم لسا قائم)
+  const allDebt = enabledCustomers().concat(state.customers.filter(c=>c.active===false && c.stopReason==='debt')).map(statsFor);
+  const debtNow = allDebt.reduce((s,c)=>s+c.debtNow,0), debtNowCount = allDebt.filter(c=>c.debtNow>0).length;
+  const oldDebtList = allDebt.filter(c=>c.oldCount>0).sort((a,b)=>b.debtOld-a.debtOld);
+  const debtOld = oldDebtList.reduce((s,c)=>s+c.debtOld,0);
+  const freeList = state.customers.filter(c=>c.active!==false && freeNow(c));
+  const freeValue = freeList.reduce((s,c)=>s+priceFor(c.speed),0);
+  return { totalExpected, collectedThisMonth, paidCount, lateNowList, debtorsList, collectionRate, totalOutstanding, newThisMonth, avgRevenue, activeCount: active.length, avgOverdueMonths, withDebtCount: withDebt.length,
+    debtNow, debtNowCount, debtOld, oldDebtList, debtTotal: debtNow + debtOld, freeList, freeValue };
 }
 
 function debtAgingData(){
@@ -1939,13 +2002,14 @@ function debtAgingData(){
 function monthlyTrendData(){
   const recent = months.slice(-6);
   return recent.map(m=>{
-    const activeAt = enabledCustomers().filter(c=> !c.joinMonth || c.joinMonth<=m.key);
+    const activeAt = enabledCustomers().filter(c=> (!c.joinMonth || c.joinMonth<=m.key) && !isFreeMonth(c, m.key));
     const expected = activeAt.reduce((s,c)=>s+priceFor(c.speed),0);
+    const debt = outstandingForMonth(m.key);
     const collected = enabledCustomers().reduce((s,c)=>{
       const rec = state.payments[`${c.id}:${m.key}`];
       return s + (rec?.status==='paid' ? rec.amount : 0);
     },0);
-    return { label:m.label.split(" ")[0], expected, collected };
+    return { label:m.label.split(" ")[0], expected, collected, debt };
   });
 }
 
@@ -2361,7 +2425,7 @@ function dashCardHtml(){
   const c = statsFor(base);
   const lastPaid = c.allRows.filter(r=>r.status==='paid').pop();
   const curRow = c.allRows.find(r=>r.key===currentMonthKey);
-  const curTxt = !curRow ? "—" : curRow.status==='paid' ? `مدفوع (${fmtMoney(curRow.amount)})` : curRow.status==='not_subscribed' ? (curRow.stopped ? "موقوف" : "غير مشترك") : "لم يدفع";
+  const curTxt = !curRow ? "—" : curRow.status==='paid' ? `مدفوع (${fmtMoney(curRow.amount)})` : curRow.status==='not_subscribed' ? (curRow.stopped ? "موقوف" : "غير مشترك") : curRow.status==='free' ? "🎁 مجاني" : "لم يدفع";
   const follow = followUpHtmlRaw(base);
   const months = c.unpaidMonths.map(r=>r.label).join("، ");
   return `
@@ -2382,6 +2446,7 @@ function dashCardHtml(){
     <div class="acts">
       <button class="btn" onclick='openGridCellModal(${JSON.stringify(c.id)}, currentMonthKey)'>تسجيل دفعة ${monthLabelOf(currentMonthKey)}</button>
       <button class="btn secondary" onclick='openStatementFor(${JSON.stringify(c.id)})'>كشف حساب</button>
+      ${freeBtnHtml(c)}
       ${c.debtAmount>0 ? `<button class="btn secondary" onclick='sendReminder(${JSON.stringify(c.id)})'>💬 تذكير واتساب</button><button class="btn secondary" onclick='openPromiseModal(${JSON.stringify(c.id)})'>🤝 وعد</button>` : ""}
     </div>
   </div>`;
@@ -2390,6 +2455,31 @@ function openStatementFor(id){
   state.statementCustomerId = id;
   setView("statement");
 }
+// 2.4: كروت الديون (الرئيسية) وشريط الديون (الصندوق المالي)
+function debtCardsHtml(d){
+  const card = (cls, lbl, val, sub, go) => `<div class="stat-card ${cls}" style="cursor:pointer" onclick="${go}" title="اضغط لعرض القائمة"><div class="label">${lbl}</div><div class="value">${fmtMoney(val)}</div><div class="sub">${sub}</div></div>`;
+  return card('warn','💰 ديون هذا الشهر', d.debtNow, `${d.debtNowCount} زبون لم يدفعوا ${months[months.length-1].label} ↓`, "dashJump('dash-late-now')")
+    + card('warn','📅 ديون الأشهر الماضية', d.debtOld, `${d.oldDebtList.length} زبون عليهم أشهر سابقة ↓`, "dashJump('dash-old-debt')")
+    + `<div class="stat-card" style="cursor:pointer;border-color:var(--danger)" onclick="goPayFilter('has_debt')" title="اضغط لعرضهم بصفحة الدفعات"><div class="label">📊 مجموع الديون</div><div class="value" style="color:var(--danger)">${fmtMoney(d.debtTotal)}</div><div class="sub">هذا الشهر + الأشهر الماضية</div></div>`
+    + (d.freeList.length ? `<div class="stat-card" style="cursor:pointer" onclick="goPayFilter('free')"><div class="label">🎁 مجانيون</div><div class="value">${d.freeList.length} زبون</div><div class="sub">قيمتهم ${fmtMoney(d.freeValue)} بالشهر</div></div>` : "");
+}
+function debtStripHtml(){
+  if(!state.customers.length) return "";
+  const d = dashboardData();
+  if(d.debtTotal<=0) return `<div class="panel no-print" style="background:var(--accent-dim,#e7f6ec);border-color:var(--accent);padding:10px 14px;margin-bottom:12px;font-weight:700">✅ ما في ديون</div>`;
+  const row = (ic, lbl, v, n, go) => `<div onclick="${go}" style="cursor:pointer;display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px dashed var(--border)"><span>${ic} ${lbl}</span><b>${fmtMoney(v)} <span style="font-weight:400;font-size:12px;color:var(--muted)">(${n} زبون)</span> ←</b></div>`;
+  return `<div class="panel no-print" style="background:var(--warn-dim,#fff4e0);border:1px solid var(--warn);padding:10px 14px;margin-bottom:12px">
+    <div style="font-weight:800;margin-bottom:4px">⚠️ ديون غير محصّلة</div>
+    ${row('💰','هذا الشهر', d.debtNow, d.debtNowCount, "dashJump('dash-late-now')")}
+    ${row('📅','الأشهر الماضية', d.debtOld, d.oldDebtList.length, "dashJump('dash-old-debt')")}
+    <div style="display:flex;justify-content:space-between;padding:6px 0 0;border-top:1px solid var(--border);font-weight:800;color:var(--danger)"><span>📊 المجموع</span><span>${fmtMoney(d.debtTotal)}</span></div>
+  </div>`;
+}
+function dashJump(id){
+  if(state.view!=="dashboard") setView("dashboard");
+  setTimeout(()=>{ const el = document.getElementById(id); if(el) el.scrollIntoView({behavior:"smooth", block:"start"}); }, 120);
+}
+function goPayFilter(f){ state.paymentsFilter = f; state.paymentsSort = f==="free" ? "name" : "most_debt"; state.paymentsSearch = ""; setView("payments"); }
 function goRemindDebtors(){
   state.paymentsFilter = "has_debt";
   state.paymentsSort = "most_debt";
@@ -2417,9 +2507,8 @@ function renderDashboard(){
     <div class="stat-card"><div class="label">المتوقع هذا الشهر</div><div class="value">${fmtMoney(d.totalExpected)}</div>
       <div class="sub">متوسط ${fmtMoney(d.avgRevenue)} لكل زبون</div></div>
     <div class="stat-card accent"><div class="label">المحصّل هذا الشهر</div><div class="value">${fmtMoney(d.collectedThisMonth)}</div>
-      <div class="sub">باقي ${fmtMoney(Math.max(0, d.totalExpected - d.collectedThisMonth))}</div></div>
-    <div class="stat-card warn"><div class="label">إجمالي الديون المتراكمة</div><div class="value">${fmtMoney(d.totalOutstanding)}</div>
-      <div class="sub">${d.debtorsList.length} زبون عليهم شهرين فأكثر</div></div>
+      <div class="sub" style="color:${d.debtNow>0?'var(--danger)':'inherit'}">ديون هذا الشهر: ${fmtMoney(d.debtNow)} (${d.debtNowCount} زبون)</div></div>
+    ${debtCardsHtml(d)}
     <div class="stat-card warn"><div class="label">متوسط مدة التأخر</div><div class="value">${d.avgOverdueMonths} شهر</div>
       <div class="sub">بين ${d.withDebtCount} زبون عليهم دفعات متأخرة</div></div>
   </div>
@@ -2430,7 +2519,7 @@ function renderDashboard(){
   </div>
   <div class="panel"><h3>توزيع المتأخرين حسب عدد أشهر التراكم</h3>${renderAgingBars(debtAgingData())}</div>
 
-  <div class="panel">
+  <div class="panel" id="dash-late-now">
     <div class="section-heading"><h3>متأخرون عن دفع الشهر الحالي</h3><span style="display:flex;gap:8px;align-items:center"><span class="count-badge">${d.lateNowList.length} زبون</span>${d.lateNowList.length?`<button class="btn secondary small" onclick="goRemindDebtors()">💬 التذكير من صفحة الدفعات ←</button>`:""}</span></div>
     ${d.lateNowList.length===0 ? `<div class="empty">لا يوجد متأخرون هذا الشهر</div>` : `
     <table><thead><tr><th>الاسم</th><th>حساب المايكروتك</th><th>الهاتف</th><th>الباقة</th><th>المتراكم</th><th>المتابعة</th></tr></thead>
@@ -2442,14 +2531,15 @@ function renderDashboard(){
     `).join("")}</tbody></table>`}
   </div>
 
-  <div class="panel">
-    <div class="section-heading"><h3>زبائن عليهم ديون متراكمة (شهرين فأكثر)</h3><span style="display:flex;gap:8px;align-items:center"><span class="count-badge">${d.debtorsList.length} زبون</span>${d.debtorsList.length?`<button class="btn secondary small" onclick="goRemindDebtors()">💬 التذكير من صفحة الدفعات ←</button>`:""}</span></div>
-    ${d.debtorsList.length===0 ? `<div class="empty">لا توجد ديون متراكمة</div>` : `
-    <table><thead><tr><th>الاسم</th><th>حساب المايكروتك</th><th>الهاتف</th><th>الباقة</th><th>المتراكم</th><th>المتابعة</th></tr></thead>
-    <tbody>${d.debtorsList.map(c=>`
-      <tr><td>${c.name}</td><td>${c.mikrotik||"—"}</td><td>${c.phone}</td>
-      <td>${c.speed} ميغا <span class="pill warn">${c.unpaidCount} شهر</span></td>
-      <td>${fmtMoney(c.debtAmount)}</td>
+  <div class="panel" id="dash-old-debt">
+    <div class="section-heading"><h3>عليهم ديون من أشهر سابقة</h3><span style="display:flex;gap:8px;align-items:center"><span class="count-badge">${d.oldDebtList.length} زبون · ${fmtMoney(d.debtOld)}</span>${d.oldDebtList.length?`<button class="btn secondary small" onclick="goPayFilter('debt_old')">💬 التذكير من صفحة الدفعات ←</button>`:""}</span></div>
+    ${d.oldDebtList.length===0 ? `<div class="empty">لا توجد ديون من أشهر سابقة</div>` : `
+    <table><thead><tr><th>الاسم</th><th>حساب المايكروتك</th><th>الهاتف</th><th>الباقة</th><th>الأشهر الماضية</th><th>هذا الشهر</th><th>المتابعة</th></tr></thead>
+    <tbody>${d.oldDebtList.map(c=>`
+      <tr><td>${c.name}${c.active===false?' <span class="pill late">⛔ موقوف</span>':''}</td><td>${c.mikrotik||"—"}</td><td>${c.phone}</td>
+      <td>${c.speed} ميغا <span class="pill warn">${c.oldCount} شهر</span></td>
+      <td style="color:var(--danger);font-weight:700">${fmtMoney(c.debtOld)}</td>
+      <td>${c.debtNow>0?fmtMoney(c.debtNow):'<span style="color:var(--muted)">—</span>'}</td>
       <td class="follow-cell" data-follow="${c.id}" style="font-size:11.5px;line-height:1.7">${followUpHtml(c)}</td></tr>
     `).join("")}</tbody></table>`}
   </div>
@@ -2485,18 +2575,19 @@ function renderSuspendedPanel(){
 // this month at a glance: paid first, then promised, then owed; a click opens the subscriber's card
 function monthLedgerHtml(d){
   const today = todayDateStr();
-  const order = { paid:0, promised:1, owed:2, notyet:3 };
+  const order = { paid:0, promised:1, owed:2, free:3, notyet:4 };
   const cells = enabledCustomers().map(c=>{
     const row = getStatementRows(c).find(r=>r.key===currentMonthKey);
     let kind = "owed";
-    if(!row || row.status==='not_subscribed') kind = "notyet";
+    if(row && row.status==='free') kind = "free";
+    else if(!row || row.status==='not_subscribed') kind = "notyet";
     else if(row.status==='paid') kind = "paid";
     else if(c.promiseDate && c.promiseDate >= today) kind = "promised";
     return { c, kind };
   }).sort((a,b)=> order[a.kind]-order[b.kind] || (a.c.name||"").localeCompare(b.c.name||"", 'ar'));
   const count = k => cells.filter(x=>x.kind===k).length;
-  const due = cells.length - count("notyet");
-  const words = { paid:"دفع", promised:"وعد بالدفع", owed:"لم يدفع", notyet:"لم يبدأ اشتراكه بعد" };
+  const due = cells.length - count("notyet") - count("free");
+  const words = { paid:"دفع", promised:"وعد بالدفع", owed:"لم يدفع", notyet:"لم يبدأ اشتراكه بعد", free:"🎁 مجاني" };
   const monthName = months[months.length-1].label;
   return `
   <section class="ledger" aria-label="دفعات ${monthName}">
@@ -2509,6 +2600,7 @@ function monthLedgerHtml(d){
       <span class="legend-row"><span class="legend-dot" style="background:var(--accent)"></span>دفعوا <b>${count("paid")}</b></span>
       <span class="legend-row"><span class="legend-dot" style="background:var(--warn)"></span>وعدوا بالدفع <b>${count("promised")}</b></span>
       <span class="legend-row"><span class="legend-dot" style="background:var(--danger)"></span>لم يدفعوا <b>${count("owed")}</b></span>
+      ${count("free") ? `<span class="legend-row"><span class="legend-dot" style="background:var(--muted)"></span>🎁 مجانيون <b>${count("free")}</b></span>` : ""}
       ${count("notyet") ? `<span class="legend-row"><span class="legend-dot" style="box-shadow:inset 0 0 0 1.5px var(--border)"></span>يبدأ اشتراكهم لاحقًا <b>${count("notyet")}</b></span>` : ""}
     </div>
   </section>`;
@@ -2638,27 +2730,33 @@ async function clearPromise(id){
 const PIE_COLORS = ["#3cb984","#eab04d","#4d9ceb","#e2604f","#a68df0","#5fd4d4"];
 
 function renderTrendBars(trend){
-  const maxVal = Math.max(1, ...trend.map(t=>Math.max(t.expected, t.collected)));
+  const maxVal = Math.max(1, ...trend.map(t=>Math.max(t.expected, t.collected + (t.debt||0))));
   const pct = v => Math.max(v>0?4:0, Math.round(v/maxVal*100));
   return `
     <div class="legend-row">
       <span class="legend-dot" style="background:var(--border)"></span> المتوقع
       <span class="legend-dot" style="background:var(--accent);margin-right:14px"></span> المحصّل
+      <span class="legend-dot" style="background:var(--danger);margin-right:14px"></span> الديون (لسا ما انقبضت)
     </div>
-    <div style="display:flex;align-items:flex-end;gap:10px;height:160px;padding-top:10px;overflow-x:auto">
+    <div style="display:flex;align-items:flex-end;gap:10px;height:185px;padding-top:10px;overflow-x:auto">
       ${trend.map(t=>`
         <div style="flex:1;min-width:38px;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end">
           <div style="display:flex;align-items:flex-end;gap:3px;height:130px">
             <div style="width:12px;background:var(--border);height:${pct(t.expected)}%;border-radius:3px 3px 0 0" title="المتوقع: ${fmtMoney(t.expected)}"></div>
-            <div style="width:12px;background:var(--accent);height:${pct(t.collected)}%;border-radius:3px 3px 0 0" title="المحصّل: ${fmtMoney(t.collected)}"></div>
+            <div style="width:12px;display:flex;flex-direction:column;justify-content:flex-end;height:${pct(t.collected+(t.debt||0))}%">
+              ${t.debt>0?`<div style="background:var(--danger);height:${Math.round(t.debt/(t.collected+t.debt)*100)}%;border-radius:3px 3px 0 0" title="الديون: ${fmtMoney(t.debt)}"></div>`:""}
+              <div style="background:var(--accent);flex:1;border-radius:${t.debt>0?'0':'3px 3px 0 0'}" title="المحصّل: ${fmtMoney(t.collected)}"></div>
+            </div>
           </div>
           <div style="font-size:11px;color:var(--muted);white-space:nowrap">${t.label}</div>
+          <div style="font-size:10px;line-height:1.3;text-align:center;white-space:nowrap"><span style="color:var(--accent)">${shortMoney(t.collected)}</span>${t.debt>0?`<br><span style="color:var(--danger)">${shortMoney(t.debt)}</span>`:""}</div>
         </div>
       `).join("")}
     </div>
   `;
 }
 
+function shortMoney(v){ v = Number(v)||0; if(v>=1e6) return (Math.round(v/1e5)/10)+"M"; if(v>=1e3) return Math.round(v/1e3)+"K"; return String(v); }
 function renderSpeedBar(breakdown){
   if(breakdown.length===0) return `<div class="empty">لا توجد بيانات بعد</div>`;
   const total = breakdown.reduce((s,b)=>s+b.count,0) || 1;
@@ -2909,6 +3007,9 @@ function renderPayments(){
         <option value="all" ${state.paymentsFilter==="all"?"selected":""}>الكل</option>
         <option value="has_debt" ${state.paymentsFilter==="has_debt"?"selected":""}>عليهم ديون فقط</option>
         <option value="no_debt" ${state.paymentsFilter==="no_debt"?"selected":""}>بدون ديون فقط</option>
+        <option value="debt_now" ${state.paymentsFilter==="debt_now"?"selected":""}>💰 دين هذا الشهر فقط</option>
+        <option value="debt_old" ${state.paymentsFilter==="debt_old"?"selected":""}>📅 ديون قديمة فقط (أشهر سابقة)</option>
+        <option value="free" ${state.paymentsFilter==="free"?"selected":""}>🎁 مجانيون فقط</option>
         <option value="not_subscribed" ${state.paymentsFilter==="not_subscribed"?"selected":""}>غير مشتركين حاليًا</option>
         <option value="stopped_debt" ${state.paymentsFilter==="stopped_debt"?"selected":""}>⛔ موقوفون لعدم الدفع</option>
         <option value="left" ${state.paymentsFilter==="left"?"selected":""}>🚪 متوقفون (تركوا الشبكة)</option>
@@ -2932,7 +3033,9 @@ function customerTotals(c){
   const totalPaid = rows.filter(r=>r.status==='paid').reduce((s,r)=>s+r.amount,0);
   const overdueCount = rows.filter(r=>r.status==='unpaid').length;
   const lastStatus = rows.slice().reverse().find(r=>r.status!=='not_due_yet')?.status || 'unpaid';
-  return { totalDebt, totalPaid, overdueCount, lastStatus };
+  const debtNow = rows.filter(r=>r.status==='unpaid' && r.key===currentMonthKey).reduce((s,r)=>s+r.due,0);
+  const debtOld = rows.filter(r=>r.status==='unpaid' && r.key<currentMonthKey).reduce((s,r)=>s+r.due,0);
+  return { totalDebt, totalPaid, overdueCount, lastStatus, debtNow, debtOld };
 }
 
 // ======================= PDF EXPORT (payments, one year) =======================
@@ -2940,6 +3043,7 @@ function pdfCell(r){
   if(r.status==='paid') return { cls:"pe-pd", txt:(Number(r.amount)||0).toLocaleString("en-US") + (r.receivedBy==='firas' ? " 📲" : "") };
   if(r.status==='not_subscribed') return { cls:"pe-ns", txt:"غ.م" };
   if(r.status==='not_due_yet') return { cls:"pe-fu", txt:"—" };
+  if(r.status==='free') return { cls:"pe-ns", txt:"مجاني" };
   return { cls:"pe-un", txt:"لم يدفع" };
 }
 function pdfTableHtml(list, year, withTotals){
@@ -3023,6 +3127,9 @@ function filteredGridCustomers(){
       if(filter==="has_debt") return t.totalDebt>0;
       if(filter==="no_debt") return t.totalDebt===0;
       if(filter==="not_subscribed") return t.lastStatus==='not_subscribed';
+      if(filter==="debt_now") return t.debtNow>0;
+      if(filter==="debt_old") return t.debtOld>0;
+      if(filter==="free") return !!freeNow(c);
       return true;
     });
   }
@@ -3058,6 +3165,7 @@ function gridCellContent(row){
   if(row.status==='paid') return `<span style="color:var(--accent);font-weight:700">${row.receivedBy==='firas' ? '<span title="شام كاش / تحويل مباشر لفراس">📲</span> ' : ''}${fmtMoney(row.amount)}</span>`;
   if(row.status==='not_subscribed') return `<span style="color:var(--muted)">غ.م</span>`;
   if(row.status==='not_due_yet') return `<span style="color:var(--muted)">—</span>`;
+  if(row.status==='free') return `<span style="color:var(--muted)">🎁 مجاني</span>`;
   return `<span style="color:var(--danger);font-weight:700">لم يدفع</span>`;
 }
 
@@ -3467,6 +3575,7 @@ function statusPill(status){
   if(status==='paid') return '<span class="pill ok">مدفوع</span>';
   if(status==='not_subscribed') return '<span class="pill">غير مشترك</span>';
   if(status==='not_due_yet') return '<span class="pill">لم يحن موعده</span>';
+  if(status==='free') return '<span class="pill">🎁 مجاني</span>';
   return '<span class="pill late">لم يدفع</span>';
 }
 
@@ -3485,11 +3594,12 @@ function renderStatementBody(customer){
     <button class="btn secondary" onclick='sendStatementWA()'>إرسال عبر واتساب</button>
     ${allRows.some(r=>r.status==='paid') ? `<button class="btn secondary" onclick='openMultiReceipt(${JSON.stringify(customer.id)})'>🧾 إيصال لعدة أشهر</button>` : ""}
     ${unpaidCount>0?`<button class="btn secondary" onclick='payAllOverdueForCustomer(${JSON.stringify(customer.id)})'>دفع كل المتأخر (${unpaidCount}) دفعة واحدة</button>`:""}
+    ${freeBtnHtml(customer)}
   </div>
   <div class="panel print-area">
     <div class="section-heading"><h3>${customer.name}</h3><span class="count-badge">حساب المايكروتك: ${customer.mikrotik||"—"}</span></div>
     <div style="color:var(--muted);font-size:13px;margin-bottom:14px">
-      الباقة: ${customer.speed} ميغا — ${fmtMoney(priceFor(customer.speed))} · الهاتف: ${customer.phone||"—"} · مشترك منذ: ${monthLabelOf(customer.joinMonth)}
+      الباقة: ${customer.speed} ميغا — ${fmtMoney(priceFor(customer.speed))} · الهاتف: ${customer.phone||"—"} · مشترك منذ: ${monthLabelOf(customer.joinMonth)}${freeInfoHtml(customer)}
     </div>
     <div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">أشهر ${state.viewYear}</div>
     <table><thead><tr><th>الشهر</th><th>المستحق</th><th>الحالة</th><th>تاريخ الدفع</th><th>سجّلها</th><th class="no-print"></th></tr></thead>
@@ -4014,6 +4124,7 @@ function renderExpenses(){
 
   return `
   <h1 class="page-title">الصندوق المالي</h1>
+  ${debtStripHtml()}
   ${finNotice}
 
   ${finSetupPromptHtml()}
@@ -4179,10 +4290,10 @@ function collectionBreakTableHtml(){
   return `
   <h3 style="margin:14px 0 6px;font-size:14px">كسر التحصيل (ما لم يُدفع من مستحق كل شهر)</h3>
   <div style="overflow-x:auto"><table style="min-width:520px">
-    <thead><tr><th>الشهر</th><th>المستحق</th><th>المحصّل</th><th>غير المحصّل</th><th>كسر التحصيل</th></tr></thead>
+    <thead><tr><th>الشهر</th><th>المستحق</th><th>المحصّل</th><th>ديون الشهر</th><th>كسر التحصيل</th></tr></thead>
     <tbody>${keys.slice().reverse().map(m=>{ const c = collectionBreak(m); return `<tr>
       <td>${monthLabelOf(m)}</td><td>${fmtMoney(c.due)}</td><td style="color:var(--accent)">${fmtMoney(c.collected)}</td>
-      <td style="color:var(--danger)">${fmtMoney(c.missing)}</td><td style="font-weight:700;color:${c.pct>0?'var(--danger)':'inherit'}">${pctTxt(c.pct)}</td></tr>`; }).join("")}</tbody></table></div>
+      <td style="color:${c.missing>0?'var(--danger)':'var(--muted)'};font-weight:${c.missing>0?700:400}">${fmtMoney(c.missing)}</td><td style="font-weight:700;color:${c.pct>0?'var(--danger)':'inherit'}">${pctTxt(c.pct)}</td></tr>`; }).join("")}</tbody></table></div>
   <div style="color:var(--muted);font-size:11.5px;margin-top:4px">المحصّل هنا = دفعات الشهر نفسه، حتى لو دُفعت لاحقًا. فكسر الشهر يقل كلما سُدّدت ديونه.</div>`;
 }
 
