@@ -459,11 +459,12 @@ function holdEnd(btn){
 
 // ======================= VERSION =======================
 // Raise this number together with SERVER_VERSION in Code.gs on every update.
-const APP_VERSION = "2.6";
+const APP_VERSION = "2.6.1";
 const APP_VERSION_DATE = "2026-12-03";
 // the lowest Code.gs version this page works with (raise it only when the page needs something new from the server)
 const MIN_SERVER_VERSION = "1.9";
 const CHANGELOG = [
+  { v:"2.6.1", date:"2026-12-03", notes:"إصلاح: رصيد الصندوق بعد الجرد = المبلغ المجرود + كل ما سُجّل بعد الجرد (دفعات، حوالات، مصاريف) بحسب وقت الإدخال. في 2.5 كانت الحركات بعد الجرد لا تُضاف للرصيد. وتعديل بداية الجرد لم يعد يضاعف الأرقام. لا يحتاج تحديث الخادم." },
   { v:"2.6", date:"2026-12-03", notes:"تقارير PDF: (1) تقرير الصندوقين شهري أو سنوي من «الصندوق المالي»: المقبوض من المشتركين، المسلَّم لفراس، المصروف على الشبكة بالفئات، لكل صندوق، مع جدول أشهر ومجموع المقبوض بالتقرير السنوي. (2) قائمة المتأخرين بالسداد PDF (الصندوق المالي وصفحة الدفعات): الاسم، الحساب، الهاتف، الأشهر المتأخرة، دين هذا الشهر والسابق والمجموع، مع فلتر (الكل، ديون سابقة، شهرين فأكثر، الموقوفون). لا يحتاج تحديث الخادم." },
   { v:"2.5", date:"2026-12-03", notes:"إصلاح الجرد الشهري: رصيد الصندوق بعد الجرد = المبلغ الذي عددته دائمًا، والفرق يُحسب من جديد مقابل المتوقع الحالي. فتعديل بداية الجرد بعد الجرد لم يعد يضاعف الأرقام. (لا يحتاج تحديث الخادم)" },
   { v:"2.4", date:"2026-11-23", notes:"الديون مفصولة: بالرئيسية كروت «💰 ديون هذا الشهر» و«📅 ديون الأشهر الماضية» و«📊 مجموع الديون» (الضغط ينزل للجدول)، و«المحصّل هذا الشهر» يعرض ديون الشهر بدل «باقي»، ورسم التحصيل يعرض المحصّل والديون لكل شهر. شريط الديون نفسه بأعلى الصندوق المالي، و«غير المحصّل» صار «ديون الشهر». فلاتر جديدة بالدفعات: دين هذا الشهر، ديون قديمة، مجانيون. 🎁 اشتراك مجاني دائم (للمدير): لا يدخل بالمتوقع ولا الديون ولا التذكير ولا الإيقاف، وإذا رجع يدفع يبدأ حسابه من الشهر الحالي. يحتاج Code.gs 1.9." },
@@ -3953,7 +3954,7 @@ function datedPayments(){
   Object.entries(state.payments).forEach(([k,rec])=>{
     if(rec.status==='paid' && rec.date){
       const {customerId, month} = splitKey(k);
-      list.push({ customerId, month, amount:rec.amount||0, date:localDateStr(rec.date), by: rec.receivedBy==='firas' ? 'firas' : 'mohammed' });
+      list.push({ customerId, month, amount:rec.amount||0, date:localDateStr(rec.date), ts:rec.date, by: rec.receivedBy==='firas' ? 'firas' : 'mohammed' });
     }
   });
   return list;
@@ -4374,16 +4375,29 @@ function ledgerFor(box){
       carriedUncounted = !p.count;
     }
     const mv = boxMonthMoves(box, m);
-    const inn = { SYP: mv.collections.reduce((x,p)=>x+p.amount,0) + sumCur(mv.handIn,"SYP") + sumCur(mv.otherIn,"SYP"), USD: sumCur(mv.handIn,"USD") + sumCur(mv.otherIn,"USD") };
-    const out = { SYP:0, USD:0 };
-    mv.handOut.forEach(e=>{ const x = handOutOfMohammed(e); out.SYP += x.SYP; out.USD += x.USD; });
-    mv.outs.forEach(e=>{ const x = effOut(e); out.SYP += x.SYP; out.USD += x.USD; });
-    const expected = { SYP:start.SYP+inn.SYP-out.SYP, USD:start.USD+inn.USD-out.USD };
+    const flow = (x)=>{
+      const inn = { SYP: x.collections.reduce((t,p)=>t+p.amount,0) + sumCur(x.handIn,"SYP") + sumCur(x.otherIn,"SYP"), USD: sumCur(x.handIn,"USD") + sumCur(x.otherIn,"USD") };
+      const out = { SYP:0, USD:0 };
+      x.handOut.forEach(e=>{ const y = handOutOfMohammed(e); out.SYP += y.SYP; out.USD += y.USD; });
+      x.outs.forEach(e=>{ const y = effOut(e); out.SYP += y.SYP; out.USD += y.USD; });
+      return { inn, out };
+    };
+    const { inn, out } = flow(mv);
     const count = lastMonthCount(box, m);
-    // the balance after a count is ALWAYS the counted amount; the difference is recomputed live against the current expected
-    // (so editing the opening balance later can never double the numbers)
+    // 2.6.1: the balance after a count = the counted amount + whatever was recorded AFTER the count (by time of entry;
+    // old rows without a time fall back to their date). Editing the opening balance later can never double the numbers.
+    let after = { inn:{SYP:0,USD:0}, out:{SYP:0,USD:0} };
+    if(count){
+      const cAt = count.createdAt ? new Date(count.createdAt).getTime() : 0;
+      const isAfter = (x)=>{ const t = x.ts || x.addedAt; const tt = t ? new Date(t).getTime() : NaN; return !isNaN(tt) && cAt ? tt > cAt : (x.date||"") > (count.date||""); };
+      after = flow({ collections:mv.collections.filter(isAfter), handIn:mv.handIn.filter(isAfter), handOut:mv.handOut.filter(isAfter), otherIn:mv.otherIn.filter(isAfter), outs:mv.outs.filter(isAfter) });
+    }
+    const netAfter = { SYP: after.inn.SYP-after.out.SYP, USD: after.inn.USD-after.out.USD };
+    const expectedAll = { SYP:start.SYP+inn.SYP-out.SYP, USD:start.USD+inn.USD-out.USD };
+    // what the box was expected to hold at the moment of the count
+    const expected = count ? { SYP:expectedAll.SYP-netAfter.SYP, USD:expectedAll.USD-netAfter.USD } : expectedAll;
     const diff = count ? { SYP:(Number(count.countedSYP)||0)-expected.SYP, USD:(Number(count.countedUSD)||0)-expected.USD } : null;
-    const endBal = count ? { SYP:Number(count.countedSYP)||0, USD:Number(count.countedUSD)||0 } : { SYP:expected.SYP, USD:expected.USD };
+    const endBal = count ? { SYP:(Number(count.countedSYP)||0)+netAfter.SYP, USD:(Number(count.countedUSD)||0)+netAfter.USD } : expectedAll;
     // shortfall % of what was expected (negative = surplus)
     const breakPct = (count && expected.SYP > 0) ? (-diff.SYP / expected.SYP * 100) : null;
     rows.push({ month:m, start, inn, out, expected, count, diff, end:endBal, breakPct, carriedUncounted, moves:mv });
