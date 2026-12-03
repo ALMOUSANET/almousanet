@@ -452,11 +452,12 @@ function holdEnd(btn){
 
 // ======================= VERSION =======================
 // Raise this number together with SERVER_VERSION in Code.gs on every update.
-const APP_VERSION = "2.4";
-const APP_VERSION_DATE = "2026-11-23";
+const APP_VERSION = "2.5";
+const APP_VERSION_DATE = "2026-12-03";
 // the lowest Code.gs version this page works with (raise it only when the page needs something new from the server)
 const MIN_SERVER_VERSION = "1.9";
 const CHANGELOG = [
+  { v:"2.5", date:"2026-12-03", notes:"إصلاح الجرد الشهري: رصيد الصندوق بعد الجرد = المبلغ الذي عددته دائمًا، والفرق يُحسب من جديد مقابل المتوقع الحالي. فتعديل بداية الجرد بعد الجرد لم يعد يضاعف الأرقام. (لا يحتاج تحديث الخادم)" },
   { v:"2.4", date:"2026-11-23", notes:"الديون مفصولة: بالرئيسية كروت «💰 ديون هذا الشهر» و«📅 ديون الأشهر الماضية» و«📊 مجموع الديون» (الضغط ينزل للجدول)، و«المحصّل هذا الشهر» يعرض ديون الشهر بدل «باقي»، ورسم التحصيل يعرض المحصّل والديون لكل شهر. شريط الديون نفسه بأعلى الصندوق المالي، و«غير المحصّل» صار «ديون الشهر». فلاتر جديدة بالدفعات: دين هذا الشهر، ديون قديمة، مجانيون. 🎁 اشتراك مجاني دائم (للمدير): لا يدخل بالمتوقع ولا الديون ولا التذكير ولا الإيقاف، وإذا رجع يدفع يبدأ حسابه من الشهر الحالي. يحتاج Code.gs 1.9." },
   { v:"2.3", date:"2026-11-20", notes:"سكربت الراوتر (📋 نسخ السكربت): كل اتصال صار له مهلة 20 ثانية كي لا يعلق ويحجز اتصالات الراوتر (سبب توقف القراءات بعد ترقية RouterOS). انسخه والصقه بالتيرمنال من جديد." },
   { v:"2.2", date:"2026-11-10", notes:"إلغاء الإيقاف من أي مكان: زر «تفعيل» بالزبائن، و«▶ أعِد التفعيل» بجدول الدفعات وقائمة الموقوفين، وخيار «لم يدفع (إعادة تفعيل)» بنافذة الشهر الحالي، وبعد تسجيل دفعة لموقوف: كلها تلغي الإيقاف ثم تسأل «هل تريد تشغيل النت له؟» (لا شيء بدون موافقتك). صفحة الدفعات: «مكافأة الملتزمين» صارت أسفل الصفحة ومغلقة دائمًا وتُفتح بالضغط." },
@@ -4221,10 +4222,12 @@ function ledgerFor(box){
     mv.outs.forEach(e=>{ const x = effOut(e); out.SYP += x.SYP; out.USD += x.USD; });
     const expected = { SYP:start.SYP+inn.SYP-out.SYP, USD:start.USD+inn.USD-out.USD };
     const count = lastMonthCount(box, m);
-    const diff = count ? { SYP:count.diffSYP, USD:count.diffUSD } : null;
-    const endBal = { SYP: expected.SYP + (diff?diff.SYP:0), USD: expected.USD + (diff?diff.USD:0) };
+    // the balance after a count is ALWAYS the counted amount; the difference is recomputed live against the current expected
+    // (so editing the opening balance later can never double the numbers)
+    const diff = count ? { SYP:(Number(count.countedSYP)||0)-expected.SYP, USD:(Number(count.countedUSD)||0)-expected.USD } : null;
+    const endBal = count ? { SYP:Number(count.countedSYP)||0, USD:Number(count.countedUSD)||0 } : { SYP:expected.SYP, USD:expected.USD };
     // shortfall % of what was expected (negative = surplus)
-    const breakPct = (count && count.expectedSYP > 0) ? (-count.diffSYP / count.expectedSYP * 100) : null;
+    const breakPct = (count && expected.SYP > 0) ? (-diff.SYP / expected.SYP * 100) : null;
     rows.push({ month:m, start, inn, out, expected, count, diff, end:endBal, breakPct, carriedUncounted, moves:mv });
   });
   return rows;
@@ -4306,7 +4309,7 @@ function generalCountHtml(){
   keys.forEach(m=>{ const c = collectionBreak(m); due += c.due; missing += c.missing; });
   const cards = boxes.map(b=>{
     const rows = ledgerFor(b);
-    const tot = rows.reduce((a,r)=>({ inn:a.inn+r.inn.SYP, out:a.out+r.out.SYP, short:a.short+(r.diff&&r.diff.SYP<0?-r.diff.SYP:0), plus:a.plus+(r.diff&&r.diff.SYP>0?r.diff.SYP:0), exp:a.exp+(r.count?r.count.expectedSYP:0), counted:a.counted+(r.count?1:0) }), {inn:0,out:0,short:0,plus:0,exp:0,counted:0});
+    const tot = rows.reduce((a,r)=>({ inn:a.inn+r.inn.SYP, out:a.out+r.out.SYP, short:a.short+(r.diff&&r.diff.SYP<0?-r.diff.SYP:0), plus:a.plus+(r.diff&&r.diff.SYP>0?r.diff.SYP:0), exp:a.exp+(r.count?r.expected.SYP:0), counted:a.counted+(r.count?1:0) }), {inn:0,out:0,short:0,plus:0,exp:0,counted:0});
     const cur = rows[rows.length-1];
     const netDiff = tot.plus - tot.short;
     return `<div class="stat-card"><div class="label">${b==="firas"?"صندوق فراس":"صندوق محمد"}</div>
