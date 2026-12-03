@@ -372,6 +372,13 @@ input, select { background:var(--panel-2); border:1px solid var(--border); color
   #pdf-export td.pe-ns, #pdf-export td.pe-fu{ color:#666; }
   #pdf-export tr.pe-total td{ font-weight:700; background:#f0f0f0; }
   #pdf-export .pe-legend{ font-size:8.5px; margin-top:6px; }
+  #pdf-export table.pe-big{ font-size:11px; table-layout:auto; }
+  #pdf-export table.pe-big th, #pdf-export table.pe-big td{ padding:4px 6px; }
+  #pdf-export td.pe-wrap{ white-space:normal; text-align:right; }
+  #pdf-export td.pe-num{ direction:ltr; text-align:center; }
+  #pdf-export .pe-two{ display:flex; gap:14px; align-items:flex-start; }
+  #pdf-export .pe-two > div{ flex:1; }
+  #pdf-export h3{ font-size:12px; margin:8px 0 3px; }
   body{ background:#fff; color:#111; }
   .sidebar,.no-print{ display:none !important; }
   .main{ padding:0; }
@@ -452,11 +459,12 @@ function holdEnd(btn){
 
 // ======================= VERSION =======================
 // Raise this number together with SERVER_VERSION in Code.gs on every update.
-const APP_VERSION = "2.5";
+const APP_VERSION = "2.6";
 const APP_VERSION_DATE = "2026-12-03";
 // the lowest Code.gs version this page works with (raise it only when the page needs something new from the server)
 const MIN_SERVER_VERSION = "1.9";
 const CHANGELOG = [
+  { v:"2.6", date:"2026-12-03", notes:"تقارير PDF: (1) تقرير الصندوقين شهري أو سنوي من «الصندوق المالي»: المقبوض من المشتركين، المسلَّم لفراس، المصروف على الشبكة بالفئات، لكل صندوق، مع جدول أشهر ومجموع المقبوض بالتقرير السنوي. (2) قائمة المتأخرين بالسداد PDF (الصندوق المالي وصفحة الدفعات): الاسم، الحساب، الهاتف، الأشهر المتأخرة، دين هذا الشهر والسابق والمجموع، مع فلتر (الكل، ديون سابقة، شهرين فأكثر، الموقوفون). لا يحتاج تحديث الخادم." },
   { v:"2.5", date:"2026-12-03", notes:"إصلاح الجرد الشهري: رصيد الصندوق بعد الجرد = المبلغ الذي عددته دائمًا، والفرق يُحسب من جديد مقابل المتوقع الحالي. فتعديل بداية الجرد بعد الجرد لم يعد يضاعف الأرقام. (لا يحتاج تحديث الخادم)" },
   { v:"2.4", date:"2026-11-23", notes:"الديون مفصولة: بالرئيسية كروت «💰 ديون هذا الشهر» و«📅 ديون الأشهر الماضية» و«📊 مجموع الديون» (الضغط ينزل للجدول)، و«المحصّل هذا الشهر» يعرض ديون الشهر بدل «باقي»، ورسم التحصيل يعرض المحصّل والديون لكل شهر. شريط الديون نفسه بأعلى الصندوق المالي، و«غير المحصّل» صار «ديون الشهر». فلاتر جديدة بالدفعات: دين هذا الشهر، ديون قديمة، مجانيون. 🎁 اشتراك مجاني دائم (للمدير): لا يدخل بالمتوقع ولا الديون ولا التذكير ولا الإيقاف، وإذا رجع يدفع يبدأ حسابه من الشهر الحالي. يحتاج Code.gs 1.9." },
   { v:"2.3", date:"2026-11-20", notes:"سكربت الراوتر (📋 نسخ السكربت): كل اتصال صار له مهلة 20 ثانية كي لا يعلق ويحجز اتصالات الراوتر (سبب توقف القراءات بعد ترقية RouterOS). انسخه والصقه بالتيرمنال من جديد." },
@@ -3019,6 +3027,7 @@ function renderPayments(){
   </div>
   <div class="no-print" style="display:flex;justify-content:flex-end;margin:-4px 0 10px">
     <button class="btn secondary" onclick="exportPaymentsPdf()">📄 تصدير PDF</button>
+    <span style="margin-inline-start:10px">${latePdfControlsHtml()}</span>
   </div>
   <div class="panel">
     <div style="color:var(--muted);font-size:12px;margin-bottom:10px">💬 تذكير واتساب و🤝 وعد بالدفع تحت دين كل مشترك. للتذكير السريع: فلتر «عليهم ديون فقط» وترتيب «الأكثر ديناً». اضغط أي خلية لتسجيل مبلغ، أو "لم يدفع"، أو "غير مشترك" عن ذلك الشهر. الاسم وحساب المايكروتك ثابتان عند التمرير أفقيًا، ورأس الجدول ثابت عند التمرير لأسفل.</div>
@@ -3104,6 +3113,154 @@ function exportPaymentsPdf(){
   window.addEventListener("afterprint", done);
   setTimeout(()=>{ window.print(); }, 50);
 }
+
+// ======================= 2.6: PDF REPORTS (cash boxes + late payers) =======================
+function printPdfDoc(html, title, landscape){
+  finishPdfExport();
+  const box = document.createElement("div");
+  box.id = "pdf-export";
+  box.innerHTML = html;
+  document.body.appendChild(box);
+  const pageStyle = document.createElement("style");
+  pageStyle.id = "pdf-export-page";
+  pageStyle.textContent = `@page{ size:A4 ${landscape?"landscape":"portrait"}; margin:10mm; }`;
+  document.head.appendChild(pageStyle);
+  document.body.classList.add("pdf-exporting");
+  const prevTitle = document.title;
+  document.title = title;
+  const done = ()=>{ document.title = prevTitle; finishPdfExport(); window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  setTimeout(()=>{ window.print(); }, 50);
+}
+function pnum(n){ return (Math.round(Number(n)||0)).toLocaleString("en-US"); }
+function pcur(v){ return pnum(v.SYP) + " ل.س" + (v.USD ? " + " + pnum(v.USD) + " $" : ""); }
+// everything one box did over a list of months
+function boxPeriodData(box, monthKeys){
+  const r = { coll:0, collN:0, otherIn:[], handIn:[], handOut:[], outs:[], perMonth:[] };
+  monthKeys.forEach(m=>{
+    const mv = boxMonthMoves(box, m);
+    const c = mv.collections.reduce((x,p)=>x+p.amount,0);
+    r.coll += c; r.collN += mv.collections.length;
+    r.otherIn.push(...mv.otherIn); r.handIn.push(...mv.handIn); r.handOut.push(...mv.handOut); r.outs.push(...mv.outs);
+    r.perMonth.push({ month:m, coll:c, collN:mv.collections.length,
+      handOut:{ SYP:sumCur(mv.handOut,"SYP"), USD:sumCur(mv.handOut,"USD") },
+      handIn:{ SYP:sumCur(mv.handIn,"SYP"), USD:sumCur(mv.handIn,"USD") },
+      spent:{ SYP:sumCur(mv.outs,"SYP"), USD:sumCur(mv.outs,"USD") },
+      otherIn:{ SYP:sumCur(mv.otherIn,"SYP"), USD:sumCur(mv.otherIn,"USD") } });
+  });
+  return r;
+}
+function pdfCatRows(list){
+  const g = {};
+  list.forEach(e=>{ const k = catLabel(e); (g[k] = g[k] || {SYP:0,USD:0,n:0}); g[k][e.currency==='USD'?'USD':'SYP'] += Number(e.amount)||0; g[k].n++; });
+  const rows = Object.entries(g).sort((a,b)=> (b[1].SYP+b[1].USD*1000) - (a[1].SYP+a[1].USD*1000));
+  if(!rows.length) return `<tr><td colspan="3" style="color:#666">لا يوجد</td></tr>`;
+  return rows.map(([k,v])=>`<tr><td class="pe-wrap">${escAttr(k)}</td><td>${v.n}</td><td class="pe-num">${pcur(v)}</td></tr>`).join("");
+}
+function pdfBoxSection(title, box, d){
+  const hOut = { SYP:sumCur(d.handOut,"SYP"), USD:sumCur(d.handOut,"USD") };
+  const hIn = { SYP:sumCur(d.handIn,"SYP"), USD:sumCur(d.handIn,"USD") };
+  const oIn = { SYP:sumCur(d.otherIn,"SYP"), USD:sumCur(d.otherIn,"USD") };
+  const sp = { SYP:sumCur(d.outs,"SYP"), USD:sumCur(d.outs,"USD") };
+  const row = (a,b,c)=>`<tr><td class="pe-wrap">${a}</td><td>${b}</td><td class="pe-num">${c}</td></tr>`;
+  let rows = row(box==="mohammed" ? "المقبوض من المشتركين (استلمه محمد)" : "حوالات مباشرة من المشتركين (شام كاش)", d.collN, pnum(d.coll)+" ل.س");
+  if(box==="firas") rows += row("المستلم من محمد (تسليمات مالية)", d.handIn.length, pcur(hIn));
+  if(box==="mohammed") rows += row("سلّمه لفراس", d.handOut.length, pcur(hOut) + (()=>{ const l = d.handOut.filter(e=>e.currency==='USD'&&e.rate>0).reduce((x,e)=>x+e.amount*e.rate,0); return l ? `<div style="font-size:9px;color:#555">الدولار خُصم من ليراته: ${pnum(l)} ل.س</div>` : ""; })());
+  rows += row("واردات أخرى", d.otherIn.length, pcur(oIn));
+  rows += row("<b>المصروف على الشبكة</b>", d.outs.length, "<b>"+pcur(sp)+"</b>");
+  return `<h2>${title}</h2>
+    <table class="pe-big"><thead><tr><th>البند</th><th>العدد</th><th>المبلغ</th></tr></thead><tbody>${rows}</tbody></table>
+    <h3>المصروف حسب الفئة</h3>
+    <table class="pe-big"><thead><tr><th>الفئة</th><th>العدد</th><th>المبلغ</th></tr></thead><tbody>${pdfCatRows(d.outs)}</tbody></table>`;
+}
+function pdfMonthsTable(label, box, d){
+  const isM = box==="mohammed";
+  const rows = d.perMonth.map(m=>`<tr><td>${monthLabelOf(m.month)}</td>
+    <td class="pe-num">${pnum(m.coll)}</td>
+    <td class="pe-num">${isM ? pcur(m.handOut) : pcur(m.handIn)}</td>
+    <td class="pe-num">${pcur(m.otherIn)}</td>
+    <td class="pe-num">${pcur(m.spent)}</td></tr>`).join("");
+  const tot = d.perMonth.reduce((a,m)=>({ coll:a.coll+m.coll, h:{SYP:a.h.SYP+(isM?m.handOut:m.handIn).SYP, USD:a.h.USD+(isM?m.handOut:m.handIn).USD}, o:{SYP:a.o.SYP+m.otherIn.SYP,USD:a.o.USD+m.otherIn.USD}, s:{SYP:a.s.SYP+m.spent.SYP,USD:a.s.USD+m.spent.USD} }), {coll:0,h:{SYP:0,USD:0},o:{SYP:0,USD:0},s:{SYP:0,USD:0}});
+  return `<h3>${label} — الأشهر</h3>
+    <table class="pe-big"><thead><tr><th>الشهر</th><th>${isM?"المقبوض من المشتركين":"حوالات مباشرة من المشتركين"}</th><th>${isM?"سلّمه لفراس":"استلمه من محمد"}</th><th>واردات أخرى</th><th>المصروف</th></tr></thead>
+    <tbody>${rows}<tr class="pe-total"><td>المجموع</td><td class="pe-num">${pnum(tot.coll)}</td><td class="pe-num">${pcur(tot.h)}</td><td class="pe-num">${pcur(tot.o)}</td><td class="pe-num">${pcur(tot.s)}</td></tr></tbody></table>`;
+}
+function exportBoxesReport(){
+  const kind = (document.getElementById("rp-kind")||{}).value || "month";
+  const isAdmin = state.user && state.user.role==="admin";
+  let keys, label;
+  if(kind==="year"){
+    const y = Number((document.getElementById("rp-year")||{}).value) || CURRENT_YEAR;
+    keys = yearMonths(y).map(m=>m.key).filter(k=>k<=currentMonthKey); label = `سنة ${y}`;
+  } else {
+    const m = (document.getElementById("rp-month")||{}).value || currentMonthKey;
+    keys = [m]; label = monthLabelOf(m);
+  }
+  if(!keys.length){ alert("لا توجد أشهر في هذه الفترة."); return; }
+  const dm = boxPeriodData("mohammed", keys), df = isAdmin ? boxPeriodData("firas", keys) : null;
+  const totalColl = dm.coll + (df ? df.coll : 0);
+  const stale = state.dataStale ? ` · ⚠ نسخة محفوظة وليست محدّثة` : "";
+  let html = `<div class="pe-head"><div class="pe-title">شبكة الموسى للإنترنت — تقرير الصندوقين: ${label}</div><div class="pe-meta">تاريخ التصدير: ${todayStr()}${stale}</div></div>
+    <div class="pe-two"><div>${pdfBoxSection("صندوق محمد (المحاسب)", "mohammed", dm)}</div>${df ? `<div>${pdfBoxSection("صندوق فراس", "firas", df)}</div>` : ""}</div>
+    <h2>إجمالي المقبوض من المشتركين في ${label}: ${pnum(totalColl)} ل.س</h2>`;
+  if(kind==="year"){
+    html += pdfMonthsTable("صندوق محمد", "mohammed", dm) + (df ? pdfMonthsTable("صندوق فراس", "firas", df) : "");
+  }
+  html += `<div class="pe-legend">المقبوض = دفعات المشتركين المسجَّلة بتاريخ استلام ضمن الفترة (وليس بالضرورة عن نفس الشهر) · دفعات قديمة بلا تاريخ استلام لا تدخل · التسليم بالدولار يُحسب كدولار لفراس · أرقام الدولار بدون تحويل لليرة</div>`;
+  printPdfDoc(html, `تقرير-الصندوقين-${kind==="year"?keys[0].slice(0,4):keys[0]}-${todayDateStr()}`, kind==="year");
+}
+// late payers list
+function lateListData(mode){
+  const all = enabledCustomers().concat(state.customers.filter(c=>c.active===false && c.stopReason==='debt')).map(statsFor).filter(c=>c.debtAmount>0);
+  let list = all;
+  if(mode==="stopped") list = all.filter(c=>c.active===false);
+  else if(mode==="old") list = all.filter(c=>c.oldCount>0);
+  else if(mode==="two") list = all.filter(c=>c.unpaidCount>=2);
+  return list.sort((a,b)=>b.debtAmount-a.debtAmount);
+}
+function exportLatePdf(){
+  const mode = (document.getElementById("late-pdf-mode")||{}).value || "all";
+  const list = lateListData(mode);
+  if(!list.length){ alert("لا يوجد متأخرون بهذا الفلتر ✅"); return; }
+  const names = { all:"كل المتأخرين", stopped:"الموقوفون لعدم الدفع فقط", old:"عليهم ديون من أشهر سابقة", two:"متأخرون شهرين فأكثر" };
+  const sumNow = list.reduce((s,c)=>s+c.debtNow,0), sumOld = list.reduce((s,c)=>s+c.debtOld,0);
+  const stale = state.dataStale ? ` · ⚠ نسخة محفوظة وليست محدّثة` : "";
+  const body = list.map((c,i)=>`<tr>
+    <td>${i+1}</td><td class="pe-wrap">${escAttr(c.name)}</td><td class="pe-num">${escAttr(c.mikrotik||"—")}</td><td class="pe-num">${escAttr(c.phone||"")}</td>
+    <td>${c.active===false ? "⛔ موقوف" : "فعّال"}</td>
+    <td>${c.unpaidCount}</td>
+    <td class="pe-wrap" style="font-size:9px">${c.unpaidMonths.map(r=>r.label).join("، ")}</td>
+    <td class="pe-num">${c.debtNow ? pnum(c.debtNow) : "—"}</td><td class="pe-num">${c.debtOld ? pnum(c.debtOld) : "—"}</td><td class="pe-num"><b>${pnum(c.debtAmount)}</b></td></tr>`).join("");
+  const html = `<div class="pe-head"><div class="pe-title">شبكة الموسى للإنترنت — قائمة المتأخرين بالسداد (${names[mode]||""})</div><div class="pe-meta">تاريخ التصدير: ${todayStr()} · ${list.length} مشترك${stale}</div></div>
+    <table class="pe-big" style="font-size:10px"><thead><tr><th>#</th><th>الاسم</th><th>حساب المايكروتك</th><th>الهاتف</th><th>الحالة</th><th>أشهر</th><th>الأشهر المتأخرة</th><th>دين هذا الشهر</th><th>دين سابق</th><th>المجموع</th></tr></thead>
+    <tbody>${body}<tr class="pe-total"><td colspan="7">المجموع (${list.length} مشترك)</td><td class="pe-num">${pnum(sumNow)}</td><td class="pe-num">${pnum(sumOld)}</td><td class="pe-num">${pnum(sumNow+sumOld)}</td></tr></tbody></table>
+    <div class="pe-legend">المبالغ بالليرة السورية · مرتّبة من الأكبر دينًا · دين هذا الشهر = ${monthLabelOf(currentMonthKey)} · دين سابق = الأشهر قبله</div>`;
+  printPdfDoc(html, `المتأخرون-${todayDateStr()}`, true);
+}
+function latePdfControlsHtml(){
+  return `<span class="no-print" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">
+    <select id="late-pdf-mode"><option value="all">كل المتأخرين</option><option value="old">عليهم ديون سابقة</option><option value="two">شهرين فأكثر</option><option value="stopped">الموقوفون فقط</option></select>
+    <button class="btn secondary" onclick="exportLatePdf()">📄 المتأخرون PDF</button></span>`;
+}
+function reportsPanelHtml(){
+  const cur = state.expensesMonth || currentMonthKey;
+  return `<div class="panel no-print"><h3>🖨 تقارير PDF</h3>
+    <div class="form-row" style="margin-bottom:8px">
+      <div><label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px">نوع التقرير</label>
+        <select id="rp-kind"><option value="month">شهري</option><option value="year">سنوي</option></select></div>
+      <div><label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px">الشهر (للشهري)</label>
+        <select id="rp-month">${ALL_MONTHS.filter(m=>m.key<=currentMonthKey).slice().reverse().map(m=>`<option value="${m.key}" ${m.key===cur?"selected":""}>${m.label}</option>`).join("")}</select></div>
+      <div><label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px">السنة (للسنوي)</label>
+        <select id="rp-year">${YEARS.slice().reverse().map(y=>`<option value="${y}" ${y===CURRENT_YEAR?"selected":""}>${y}</option>`).join("")}</select></div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <button class="btn" onclick="exportBoxesReport()">📄 تقرير الصندوقين PDF</button>
+      ${latePdfControlsHtml()}
+    </div>
+    <div style="color:var(--muted);font-size:12px;margin-top:8px">التقرير: المقبوض، المسلَّم لفراس، المصروف على الشبكة لكل صندوق. القائمة: المتأخرون بالسداد.</div>
+  </div>`;
+}
+
 function finishPdfExport(){
   document.body.classList.remove("pdf-exporting");
   const a = document.getElementById("pdf-export"); if(a) a.remove();
@@ -4134,6 +4291,7 @@ function renderExpenses(){
     ${isAdmin ? (finConfigured() ? ledgerBoxCardHtml("صندوق فراس", "firas") : boxCardHtml("صندوق فراس", boxes.firas, "firas")) : ""}
   </div>
 
+  ${reportsPanelHtml()}
   ${generalCountHtml()}
   ${finConfigured() ? `<div class="panel"><h3>الجرد الشهري</h3>
     ${ledgerTableHtml("صندوق محمد", "mohammed")}
