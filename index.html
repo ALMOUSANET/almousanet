@@ -351,6 +351,13 @@ input, select { background:var(--panel-2); border:1px solid var(--border); color
   #payments-grid-wrap td.col-sticky-1 div:last-child{ font-size:10px; }
   #payments-grid-wrap table{ min-width:760px; }
 }
+/* 2.7: شريط سفلي ثابت للقوائم الخمس على الموبايل */
+@media (max-width:720px){
+  .sidebar{ position:fixed; bottom:0; left:0; right:0; z-index:50; border-top:1px solid var(--border); border-bottom:none; padding:4px 2px calc(4px + env(safe-area-inset-bottom)); gap:2px; justify-content:space-around; overflow-x:hidden; }
+  .sidebar .nav-btn{ flex:1 1 0; min-width:0; white-space:normal; font-size:10.5px; line-height:1.25; padding:6px 2px; text-align:center; }
+  .sidebar .nav-btn.active{ box-shadow:inset 0 2px 0 var(--accent); }
+  .main{ padding-bottom:78px; }
+}
 #pdf-export{ display:none; }
 @media print {
   body.pdf-exporting #root, body.pdf-exporting .modal-overlay, body.pdf-exporting #isp-toast{ display:none !important; }
@@ -459,11 +466,12 @@ function holdEnd(btn){
 
 // ======================= VERSION =======================
 // Raise this number together with SERVER_VERSION in Code.gs on every update.
-const APP_VERSION = "2.6.1";
+const APP_VERSION = "2.7";
 const APP_VERSION_DATE = "2026-12-03";
 // the lowest Code.gs version this page works with (raise it only when the page needs something new from the server)
 const MIN_SERVER_VERSION = "1.9";
 const CHANGELOG = [
+  { v:"2.7", date:"2026-12-07", notes:"ترتيب القوائم: صارت 5 بدل 8. الزبائن + كشف الحساب بقائمة وحدة بتبويبين (واضغط اسم الزبون يفتح كشفه، وإضافة زبون صارت تنفتح عند الحاجة، وتوزيع الباقات انتقل لهون). الصندوق المالي بتبويبات: الصناديق والجرد، الحركات، الأرباح، التقارير. الإدارة (للمدير): الأسعار والمستخدمون وسجل النشاط. الرئيسية مختصرة: أكبر 10 متأخرين بكل جدول مع «عرض الكل». لا يحتاج تحديث الخادم." },
   { v:"2.6.1", date:"2026-12-03", notes:"إصلاح: رصيد الصندوق بعد الجرد = المبلغ المجرود + كل ما سُجّل بعد الجرد (دفعات، حوالات، مصاريف) بحسب وقت الإدخال. في 2.5 كانت الحركات بعد الجرد لا تُضاف للرصيد. وتعديل بداية الجرد لم يعد يضاعف الأرقام. لا يحتاج تحديث الخادم." },
   { v:"2.6", date:"2026-12-03", notes:"تقارير PDF: (1) تقرير الصندوقين شهري أو سنوي من «الصندوق المالي»: المقبوض من المشتركين، المسلَّم لفراس، المصروف على الشبكة بالفئات، لكل صندوق، مع جدول أشهر ومجموع المقبوض بالتقرير السنوي. (2) قائمة المتأخرين بالسداد PDF (الصندوق المالي وصفحة الدفعات): الاسم، الحساب، الهاتف، الأشهر المتأخرة، دين هذا الشهر والسابق والمجموع، مع فلتر (الكل، ديون سابقة، شهرين فأكثر، الموقوفون). لا يحتاج تحديث الخادم." },
   { v:"2.5", date:"2026-12-03", notes:"إصلاح الجرد الشهري: رصيد الصندوق بعد الجرد = المبلغ الذي عددته دائمًا، والفرق يُحسب من جديد مقابل المتوقع الحالي. فتعديل بداية الجرد بعد الجرد لم يعد يضاعف الأرقام. (لا يحتاج تحديث الخادم)" },
@@ -2169,14 +2177,12 @@ function render(){
   const root = document.getElementById("root");
   if(!state.user){ root.innerHTML = renderLogin(); return; }
   const navItems = [
-    ["dashboard","الرئيسية"],
-    ["customers","الزبائن"],
-    ["payments","الدفعات"],
-    ["statement","كشف حساب"],
-    ["expenses","الصندوق المالي"],
-    ["activitylog","سجل النشاط"],
+    ["dashboard","🏠 الرئيسية"],
+    ["customers","👥 الزبائن"],
+    ["payments","💳 الدفعات"],
+    ["expenses","💰 الصندوق المالي"],
+    ["admin", state.user.role==="admin" ? "⚙️ الإدارة" : "📜 سجل النشاط"],
   ];
-  if(state.user.role==="admin"){ navItems.push(["pricing","الأسعار"]); navItems.push(["users","المستخدمون"]); }
 
   const isLight = document.documentElement.getAttribute('data-theme')==='light';
 
@@ -2196,7 +2202,7 @@ function render(){
     ${outboxBannerHtml()}
     <div class="body-row">
       <div class="sidebar no-print">
-        ${navItems.map(([k,l])=>`<button class="nav-btn ${state.view===k?'active':''}" onclick="setView('${k}')">${l}</button>`).join("")}
+        ${navItems.map(([k,l])=>`<button class="nav-btn ${viewGroup(state.view)===k?'active':''}" onclick="goGroup('${k}')">${l}</button>`).join("")}
       </div>
       <div class="main">
         ${state.error ? `<div class="save-warn">${state.error}</div>` : ""}
@@ -2207,6 +2213,28 @@ function render(){
 }
 let activityLogFetched = false;
 let usersFetched = false;
+// 2.7: القوائم صارت 5 مجموعات، وبعضها فيه تبويبات
+const VIEW_GROUP = { statement:"customers", activitylog:"admin", pricing:"admin", users:"admin" };
+function viewGroup(v){ return VIEW_GROUP[v] || v; }
+function goGroup(g){
+  if(g==="admin"){
+    let last = ""; try{ last = localStorage.getItem('isp_admin_tab') || ""; }catch(e){}
+    if(state.user.role!=="admin" || !["activitylog","pricing","users"].includes(last)) last = state.user.role==="admin" ? (last||"pricing") : "activitylog";
+    if(state.user.role!=="admin") last = "activitylog";
+    return setView(last);
+  }
+  setView(g);
+}
+function subTabsHtml(items, cur, fn){
+  return `<div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 14px">${items.map(([k,l])=>`<button class="nav-btn ${cur===k?'active':''}" style="border:1px solid var(--border)" onclick="${fn}('${k}')">${l}</button>`).join("")}</div>`;
+}
+function custTabs(cur){ return subTabsHtml([["customers","📋 قائمة الزبائن"],["statement","🧾 كشف حساب"]], cur, "setView"); }
+function adminTabs(cur){
+  if(state.user.role!=="admin") return "";
+  return subTabsHtml([["pricing","🏷 الأسعار"],["users","👤 المستخدمون"],["activitylog","📜 سجل النشاط"]], cur, "adminTab");
+}
+function adminTab(v){ try{ localStorage.setItem('isp_admin_tab', v); }catch(e){} setView(v); }
+function finTab(t){ state.finTab = t; try{ localStorage.setItem('isp_fin_tab', t); }catch(e){} render(); window.scrollTo(0,0); }
 function setView(v){
   if(v!==state.view) state.rwOpen = false;   // the rewards panel always starts closed
   state.view=v;
@@ -2266,6 +2294,7 @@ function formatLogTime(iso){
 }
 function renderActivityLog(){
   return `
+  ${adminTabs("activitylog")}
   <div class="section-heading">
     <h1 class="page-title" style="margin-bottom:0">سجل النشاط</h1>
     <button class="btn secondary small" onclick="activityLogFetched=false; loadActivityLog()">تحديث</button>
@@ -2330,7 +2359,7 @@ async function toggleUserRow(id){
 }
 function renderUsers(){
   return `
-  <h1 class="page-title">المستخدمون</h1>
+  <h1 class="page-title">المستخدمون</h1>${adminTabs("users")}
   <div class="panel">
     <h3>إضافة مستخدم جديد</h3>
     <div class="form-row">
@@ -2525,33 +2554,32 @@ function renderDashboard(){
 
   <div class="chart-grid">
     <div class="panel"><h3>اتجاه التحصيل — آخر 6 أشهر</h3>${renderTrendBars(monthlyTrendData())}</div>
-    <div class="panel"><h3>توزيع الزبائن حسب الباقة</h3>${renderSpeedBar(speedBreakdownData())}</div>
+    <div class="panel"><h3>توزيع المتأخرين حسب عدد أشهر التراكم</h3>${renderAgingBars(debtAgingData())}</div>
   </div>
-  <div class="panel"><h3>توزيع المتأخرين حسب عدد أشهر التراكم</h3>${renderAgingBars(debtAgingData())}</div>
 
   <div class="panel" id="dash-late-now">
     <div class="section-heading"><h3>متأخرون عن دفع الشهر الحالي</h3><span style="display:flex;gap:8px;align-items:center"><span class="count-badge">${d.lateNowList.length} زبون</span>${d.lateNowList.length?`<button class="btn secondary small" onclick="goRemindDebtors()">💬 التذكير من صفحة الدفعات ←</button>`:""}</span></div>
     ${d.lateNowList.length===0 ? `<div class="empty">لا يوجد متأخرون هذا الشهر</div>` : `
     <table><thead><tr><th>الاسم</th><th>حساب المايكروتك</th><th>الهاتف</th><th>الباقة</th><th>المتراكم</th><th>المتابعة</th></tr></thead>
-    <tbody>${d.lateNowList.map(c=>`
+    <tbody>${d.lateNowList.slice().sort((a,b)=>b.debtAmount-a.debtAmount).slice(0,10).map(c=>`
       <tr><td>${c.name}</td><td>${c.mikrotik||"—"}</td><td>${c.phone}</td>
       <td>${c.speed} ميغا <span class="pill late">${c.unpaidCount} شهر</span></td>
       <td>${fmtMoney(c.debtAmount)}</td>
       <td class="follow-cell" data-follow="${c.id}" style="font-size:11.5px;line-height:1.7">${followUpHtml(c)}</td></tr>
-    `).join("")}</tbody></table>`}
+    `).join("")}</tbody></table>${d.lateNowList.length>10?`<div style="text-align:center;margin-top:8px"><button class="btn secondary small" onclick="goPayFilter('debt_now')">عرض الكل (${d.lateNowList.length}) بصفحة الدفعات ←</button></div>`:""}`}
   </div>
 
   <div class="panel" id="dash-old-debt">
     <div class="section-heading"><h3>عليهم ديون من أشهر سابقة</h3><span style="display:flex;gap:8px;align-items:center"><span class="count-badge">${d.oldDebtList.length} زبون · ${fmtMoney(d.debtOld)}</span>${d.oldDebtList.length?`<button class="btn secondary small" onclick="goPayFilter('debt_old')">💬 التذكير من صفحة الدفعات ←</button>`:""}</span></div>
     ${d.oldDebtList.length===0 ? `<div class="empty">لا توجد ديون من أشهر سابقة</div>` : `
     <table><thead><tr><th>الاسم</th><th>حساب المايكروتك</th><th>الهاتف</th><th>الباقة</th><th>الأشهر الماضية</th><th>هذا الشهر</th><th>المتابعة</th></tr></thead>
-    <tbody>${d.oldDebtList.map(c=>`
+    <tbody>${d.oldDebtList.slice().sort((a,b)=>b.debtOld-a.debtOld).slice(0,10).map(c=>`
       <tr><td>${c.name}${c.active===false?' <span class="pill late">⛔ موقوف</span>':''}</td><td>${c.mikrotik||"—"}</td><td>${c.phone}</td>
       <td>${c.speed} ميغا <span class="pill warn">${c.oldCount} شهر</span></td>
       <td style="color:var(--danger);font-weight:700">${fmtMoney(c.debtOld)}</td>
       <td>${c.debtNow>0?fmtMoney(c.debtNow):'<span style="color:var(--muted)">—</span>'}</td>
       <td class="follow-cell" data-follow="${c.id}" style="font-size:11.5px;line-height:1.7">${followUpHtml(c)}</td></tr>
-    `).join("")}</tbody></table>`}
+    `).join("")}</tbody></table>${d.oldDebtList.length>10?`<div style="text-align:center;margin-top:8px"><button class="btn secondary small" onclick="goPayFilter('debt_old')">عرض الكل (${d.oldDebtList.length}) بصفحة الدفعات ←</button></div>`:""}`}
   </div>
   ${renderSuspendedPanel()}
   `;
@@ -2838,13 +2866,14 @@ function renderCustomers(){
   if(customerForm.speed===null) customerForm.speed = speeds[0]||2;
   return `
   <h1 class="page-title">الزبائن</h1>
-  <div class="panel" oninput="syncCustomerForm()" onchange="syncCustomerForm()">
-    <h3>إضافة زبون جديد</h3>
+  ${custTabs("customers")}
+  <details class="panel" oninput="syncCustomerForm()" onchange="syncCustomerForm()" ${customerForm.name?'open':''}>
+    <summary style="cursor:pointer;font-weight:700">➕ إضافة زبون جديد</summary>
     ${customerFieldsHtml("cf", customerForm)}
     <div style="display:flex;gap:8px">
       <button class="btn" onclick="submitCustomerForm()">إضافة الزبون</button>
     </div>
-  </div>
+  </details>
   <div class="panel">
     <div class="form-row" style="margin-bottom:14px">
       <div style="flex:1;min-width:220px">
@@ -2853,8 +2882,10 @@ function renderCustomers(){
       </div>
     </div>
     ${state.user && state.user.role==="admin" ? `<div style="margin-bottom:10px"><button class="btn secondary small" onclick="fixStopReasonsUi()">🧹 تصحيح أسباب التوقف</button> <span class="undo-hint" style="display:inline">الموقوف وعليه دين = «لعدم الدفع»، والمسدّد = «متوقف»</span></div>` : ""}
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px">اضغط على اسم الزبون لفتح كشف حسابه.</div>
     <div id="customers-table-wrap">${renderCustomersTableOnly()}</div>
   </div>
+  <div class="panel"><h3>توزيع الزبائن حسب الباقة</h3>${renderSpeedBar(speedBreakdownData())}</div>
   ${renderMtPanel()}
   `;
 }
@@ -2884,7 +2915,7 @@ function renderCustomersTableOnly(){
         followUpHtmlRaw(c),
       ].filter(Boolean);
       return `<tr style="${isActive?'':'opacity:0.55'}">
-        <td>${c.name}</td><td>${c.phone}</td><td>${c.speed} ميغا</td><td>${fmtMoney(state.pricing[c.speed]??0)}</td>
+        <td><a href="javascript:void 0" style="color:inherit;text-decoration:underline dotted" onclick='openStatementFor(${JSON.stringify(c.id)})'>${c.name}</a></td><td>${c.phone}</td><td>${c.speed} ميغا</td><td>${fmtMoney(state.pricing[c.speed]??0)}</td>
         <td>
           <div>${c.mikrotik||"—"}</div>
           <div style="color:var(--muted);font-size:11px;margin-top:4px;line-height:1.7">${metaLines.join("<br/>")}</div>
@@ -3778,7 +3809,8 @@ function renderStatement(){
   if(!state.statementCustomerId && state.customers.length) state.statementCustomerId = state.customers[0].id;
   const customer = state.customers.find(c=>c.id===state.statementCustomerId);
   return `
-  <h1 class="page-title">كشف حساب الزبون</h1>
+  <h1 class="page-title">الزبائن</h1>
+  ${custTabs("statement")}
   ${YEARS.length>1 ? `<div class="form-row no-print">${yearSelectHtml()}</div>` : ""}
   <div class="panel no-print">
     <label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px">اختر الزبون</label>
@@ -4281,53 +4313,58 @@ function renderExpenses(){
   const monthOuts = list.filter(e=>e.type!=='in');
   const monthIns = list.filter(e=>e.type==='in' && !isOpening(e) && !isHandover(e));
 
-  return `
-  <h1 class="page-title">الصندوق المالي</h1>
-  ${debtStripHtml()}
-  ${finNotice}
-
+  let ft = state.finTab; if(!ft){ try{ ft = localStorage.getItem('isp_fin_tab') || "box"; }catch(e){ ft = "box"; } }
+  if(ft==="profit" && !isAdmin) ft = "box";
+  const tabs = [["box","🧮 الصناديق والجرد"],["moves","↔️ الحركات"]].concat(isAdmin?[["profit","📈 الأرباح"]]:[]).concat([["reports","🖨 التقارير"]]);
+  const monthSel = `<div class="form-row">
+    <div>
+      <label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px">الشهر المعروض</label>
+      <select onchange="state.expensesMonth=this.value; render()">
+        ${ALL_MONTHS.slice().reverse().map(m=>`<option value="${m.key}" ${m.key===month?'selected':''}>${m.label}</option>`).join("")}
+      </select>
+    </div>
+  </div>`;
+  const collected = `<div class="stat-grid">
+    <div class="stat-card accent"><div class="label">المحصّل من المشتركين في ${monthLabelOf(month)}</div><div class="value">${fmtMoney(isAdmin ? split.mohammed+split.firas : split.mohammed)}</div>
+      <div class="sub">${isAdmin ? `استلمها محمد ${fmtMoney(split.mohammed)} · مباشرة لك ${fmtMoney(split.firas)}` : "المبالغ التي استلمها محمد"} — يشمل تحصيل ديون أشهر سابقة</div></div>
+  </div>`;
+  let body = "";
+  if(ft==="box") body = `
   ${finSetupPromptHtml()}
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:18px">
     ${finConfigured() ? ledgerBoxCardHtml("المتبقي عند محمد (المحاسب)", "mohammed") : boxCardHtml("المتبقي عند محمد (المحاسب)", boxes.mohammed, "mohammed")}
     ${isAdmin ? (finConfigured() ? ledgerBoxCardHtml("صندوق فراس", "firas") : boxCardHtml("صندوق فراس", boxes.firas, "firas")) : ""}
   </div>
-
-  ${reportsPanelHtml()}
   ${generalCountHtml()}
   ${finConfigured() ? `<div class="panel"><h3>الجرد الشهري</h3>
     ${ledgerTableHtml("صندوق محمد", "mohammed")}
     ${isAdmin ? ledgerTableHtml("صندوق فراس", "firas") : ""}
     ${collectionBreakTableHtml()}
-  </div>` : renderCashCountPanel()}
-
-  <div class="form-row">
-    <div>
-      <label style="display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px">الشهر المعروض بالتقارير والجدول</label>
-      <select onchange="state.expensesMonth=this.value; render()">
-        ${ALL_MONTHS.slice().reverse().map(m=>`<option value="${m.key}" ${m.key===month?'selected':''}>${m.label}</option>`).join("")}
-      </select>
-    </div>
-  </div>
-
-  ${receiptsDetailsHtml(month)}
-
-  <div class="stat-grid">
-    <div class="stat-card accent"><div class="label">المحصّل من المشتركين في ${monthLabelOf(month)}</div><div class="value">${fmtMoney(isAdmin ? split.mohammed+split.firas : split.mohammed)}</div>
-      <div class="sub">${isAdmin ? `استلمها محمد ${fmtMoney(split.mohammed)} · مباشرة لك ${fmtMoney(split.firas)}` : "المبالغ التي استلمها محمد"} — يشمل تحصيل ديون أشهر سابقة</div></div>
-  </div>
-
-  ${isAdmin ? renderProfitSection(month) : ""}
-
+  </div>` : renderCashCountPanel()}`;
+  else if(ft==="moves") body = `
+  ${monthSel}
   ${renderExpenseForm()}
   ${renderExpenseTable(list, month)}
-
+  ${receiptsDetailsHtml(month)}
+  ${isAdmin ? "" : collected}
   <div class="panel">
     <h3>ملخص حركات ${monthLabelOf(month)}</h3>
     <h3 style="margin-top:4px;font-size:13px">المدفوعات حسب الفئة</h3>
     ${totalsRows(groupTotals(monthOuts, catLabel))}
     <h3 style="margin-top:14px;font-size:13px">الواردات الأخرى (غير التسليمات والرصيد الافتتاحي)</h3>
     ${totalsRows(groupTotals(monthIns, catLabel))}
-  </div>
+  </div>`;
+  else if(ft==="profit") body = `
+  ${monthSel}
+  ${collected}
+  ${renderProfitSection(month)}`;
+  else body = `${reportsPanelHtml()}`;
+  return `
+  <h1 class="page-title">الصندوق المالي</h1>
+  ${debtStripHtml()}
+  ${finNotice}
+  ${subTabsHtml(tabs, ft, "finTab")}
+  ${body}
   `;
 }
 
@@ -4829,7 +4866,7 @@ function renderPricing(){
   if(!pricingDraft) pricingDraft = {...state.pricing};
   const speeds = Object.keys(pricingDraft).map(Number).sort((a,b)=>a-b);
   return `
-  <h1 class="page-title">إعدادات الأسعار</h1>
+  <h1 class="page-title">إعدادات الأسعار</h1>${adminTabs("pricing")}
   <div class="panel">
     <h3>الباقات الحالية</h3>
     <table><thead><tr><th>السرعة</th><th>السعر الشهري</th><th></th></tr></thead>
